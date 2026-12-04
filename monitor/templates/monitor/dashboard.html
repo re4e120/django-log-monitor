@@ -1,5 +1,22 @@
 {% extends 'monitor/base.html' %}
 {% block content %}
 <h1>ダッシュボード</h1>
-<p>基盤の確認用ページです。</p>
+
+<form method="post" action="{% url 'refresh_logs' %}">
+  {% csrf_token %}
+  <button type="submit">最新化</button>
+</form>
+
+<dl>
+  <dt>取り込み範囲</dt>
+  <dd>{{ range_from }} 〜 {{ range_to }}</dd>
+  <dt>最終取り込み時刻</dt>
+  <dd>{{ last_success_at }}</dd>
+  <dt>取り込んだログ件数</dt>
+  <dd>{{ total_logs }}</dd>
+</dl>
+
+{% if latest_attempt and latest_attempt.state == 'failed' %}
+<p>直近の試行は失敗しました: {{ latest_attempt.failure_reason }}（データは {{ range_to }} 時点のものです）</p>
+{% endif %}
 {% endblock %}

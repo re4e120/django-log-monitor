@@ -1,7 +1,18 @@
+import subprocess
+import tempfile
+from pathlib import Path
+from .backup import create_backup
+from datetime import timedelta
+from types import SimpleNamespace
+from unittest.mock import patch
+from .fetcher import FetchError, build_remote_command, fetch_logs
+from .models import AccessLog, ImportBatch
+from .services import RefreshBusy, current_cursor, fetch_and_import
+from django.utils import timezone as dj_tz
 from datetime import datetime, timezone
 from django.test import SimpleTestCase
 from .logparser import ParsedLine, SkippedLine, parse_line
-from django.test import TestCase
+from django.test import TestCase, TransactionTestCase
 from .importer import import_lines
 from .models import AccessLog, ImportBatch, SkippedLogLine
 
@@ -117,3 +128,82 @@ class ImportLinesTests(TestCase):
         import_lines([LINE_A, SYSTEM_LINE, BROKEN_LINE], 'manual')
         categories = sorted(SkippedLogLine.objects.values_list('category', flat=True))
         self.assertEqual(categories, ['broken', 'system'])
+
+def make_setting(**overrides):
+    base = dict(
+        ec2_host='example.com',
+        ec2_user='ec2-user',
+        ssh_key_path='/etc/hosts',
+        compose_dir='/home/ec2-user/wp-easy',
+    )
+    base.update(overrides)
+    return SimpleNamespace(**base)
+
+
+class FetcherTests(SimpleTestCase):
+    def test_remote_command_with_since(self):
+        from datetime import datetime, timezone as dt_tz
+        cmd = build_remote_command('/home/ec2-user/wp-easy', datetime(2026, 12, 3, tzinfo=dt_tz.utc))
+        self.assertIn('--since 2026-12-03T00:00:00Z', cmd)
+        self.assertTrue(cmd.endswith('wordpress'))
+
+    def test_fetch_success(self):
+        done = subprocess.CompletedProcess(args=[], returncode=0, stdout='line1\nline2\n', stderr='')
+        with patch('monitor.fetcher.subprocess.run', return_value=done):
+            self.assertEqual(fetch_logs(make_setting(), None), ['line1', 'line2'])
+
+    def test_fetch_nonzero_raises(self):
+        done = subprocess.CompletedProcess(args=[], returncode=1, stdout='', stderr='Permission denied')
+        with patch('monitor.fetcher.subprocess.run', return_value=done):
+            with self.assertRaises(FetchError):
+                fetch_logs(make_setting(), None)
+
+    def test_fetch_timeout_raises(self):
+        with patch('monitor.fetcher.subprocess.run', side_effect=subprocess.TimeoutExpired(cmd='ssh', timeout=120)):
+            with self.assertRaises(FetchError):
+                fetch_logs(make_setting(), None)
+
+    def test_fetch_rejects_bad_host(self):
+        with self.assertRaises(FetchError):
+            fetch_logs(make_setting(ec2_host='example.com; rm -rf /'), None)
+
+
+class ServiceTests(TestCase):
+    def make_log(self, accessed_at):
+        batch = ImportBatch.objects.create(source='manual', state='success')
+        return AccessLog.objects.create(
+            batch=batch, ip_address='203.0.113.10', accessed_at=accessed_at,
+            method='GET', path='/', path_normalized='/', protocol='HTTP/1.1',
+            http_status=200, size=1, raw_line='x', line_hash='h' * 64,
+        )
+
+    def test_cursor_none_without_logs(self):
+        self.assertIsNone(current_cursor())
+
+    def test_cursor_is_60_seconds_before_latest(self):
+        t = dj_tz.now() - timedelta(hours=1)
+        self.make_log(t)
+        self.assertEqual(current_cursor(), t - timedelta(seconds=60))
+
+    def test_cursor_never_exceeds_now(self):
+        self.make_log(dj_tz.now() + timedelta(days=1))
+        self.assertLess(current_cursor(), dj_tz.now())
+
+    def test_running_batch_blocks_refresh(self):
+        ImportBatch.objects.create(source='auto', state='running')
+        with self.assertRaises(RefreshBusy):
+            fetch_and_import()
+
+class BackupTests(TransactionTestCase):
+    def test_backup_is_valid_and_counts_match(self):
+        batch = ImportBatch.objects.create(source='manual', state='success')
+        AccessLog.objects.create(
+            batch=batch, ip_address='203.0.113.10',
+            accessed_at=dj_tz.now(), method='GET', path='/',
+            path_normalized='/', protocol='HTTP/1.1', http_status=200,
+            size=1, raw_line='x', line_hash='h' * 64,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            result = create_backup(Path(tmp) / 'backup.db')
+        self.assertEqual(result['integrity'], 'ok')
+        self.assertEqual(result['access_log_count'], AccessLog.objects.count())
