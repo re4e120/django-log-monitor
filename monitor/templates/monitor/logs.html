@@ -1,0 +1,47 @@
+{% extends 'monitor/base.html' %}
+{% block content %}
+<h1>ログ検索</h1>
+
+<form method="get">
+  <label>開始日 <input type="date" name="date_from" value="{{ values.date_from }}"></label>
+  <label>終了日 <input type="date" name="date_to" value="{{ values.date_to }}"></label>
+  <label>IP <input type="text" name="ip" value="{{ values.ip }}"></label>
+  <label>パス <input type="text" name="path" value="{{ values.path }}"></label>
+  <label>ステータス <input type="text" name="status" value="{{ values.status }}"></label>
+  <label>メソッド <input type="text" name="method" value="{{ values.method }}"></label>
+  <button type="submit">検索</button>
+</form>
+
+<p>{{ total }} 件</p>
+
+<table>
+  <tr>
+    <th>日時</th>
+    <th>IP</th>
+    <th>メソッド</th>
+    <th>パス</th>
+    <th>ステータス</th>
+    <th>サイズ</th>
+  </tr>
+  {% for log in page_obj %}
+  <tr>
+    <td>{{ log.accessed_at }}</td>
+    <td>{{ log.ip_address }}</td>
+    <td>{{ log.method }}</td>
+    <td>{{ log.path_normalized }}</td>
+    <td>{{ log.http_status }}</td>
+    <td>{{ log.size }}</td>
+  </tr>
+  {% endfor %}
+</table>
+
+<p>
+  {% if page_obj.has_previous %}
+  <a href="?{{ query_string }}&page={{ page_obj.previous_page_number }}">前へ</a>
+  {% endif %}
+  {{ page_obj.number }} / {{ page_obj.paginator.num_pages }}
+  {% if page_obj.has_next %}
+  <a href="?{{ query_string }}&page={{ page_obj.next_page_number }}">次へ</a>
+  {% endif %}
+</p>
+{% endblock %}

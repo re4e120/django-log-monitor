@@ -16,6 +16,17 @@
   <dd>{{ total_logs }}</dd>
 </dl>
 
+<h2>アクセス概況</h2>
+<dl>
+  <dt>今日のPV</dt>
+  <dd>{{ pv_today }}（昨日 {{ pv_yesterday }}）</dd>
+  <dt>今日のIP数</dt>
+  <dd>{{ unique_ips_today }}</dd>
+  <dt>未対応の検知</dt>
+  <dd>{{ untreated_detections }}</dd>
+</dl>
+{{ week_svg|safe }}
+
 {% if latest_attempt and latest_attempt.state == 'failed' %}
 <p>直近の試行は失敗しました: {{ latest_attempt.failure_reason }}（データは {{ range_to }} 時点のものです）</p>
 {% endif %}

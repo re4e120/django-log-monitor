@@ -6,7 +6,6 @@ from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 from .fetcher import FetchError, build_remote_command, fetch_logs
-from .models import AccessLog, ImportBatch
 from .services import RefreshBusy, current_cursor, fetch_and_import
 from django.utils import timezone as dj_tz
 from datetime import datetime, timezone
@@ -14,7 +13,11 @@ from django.test import SimpleTestCase
 from .logparser import ParsedLine, SkippedLine, parse_line
 from django.test import TestCase, TransactionTestCase
 from .importer import import_lines
-from .models import AccessLog, ImportBatch, SkippedLogLine
+from .models import AccessLog, ImportBatch, SkippedLogLine, OwnIP
+from datetime import datetime, timezone as dt_tz
+from .stats import daily_pv, hourly_distribution, is_document_path
+from datetime import date
+from .stats import path_ranking, referrer_ranking, resolve_period
 
 LINE_A = '203.0.113.10 - - [03/Dec/2026:01:02:03 +0000] "GET / HTTP/1.1" 200 100 "-" "Mozilla/5.0"'
 LINE_B = '203.0.113.11 - - [03/Dec/2026:01:03:03 +0000] "GET /about HTTP/1.1" 200 200 "-" "Mozilla/5.0"'
@@ -207,3 +210,119 @@ class BackupTests(TransactionTestCase):
             result = create_backup(Path(tmp) / 'backup.db')
         self.assertEqual(result['integrity'], 'ok')
         self.assertEqual(result['access_log_count'], AccessLog.objects.count())
+
+class StatsTests(TestCase):
+    def make_log(self, accessed_at, path='/'):
+        batch = ImportBatch.objects.create(source='manual', state='success')
+        return AccessLog.objects.create(
+            batch=batch, ip_address='203.0.113.10', accessed_at=accessed_at,
+            method='GET', path=path, path_normalized=path, protocol='HTTP/1.1',
+            http_status=200, size=1, raw_line='x', line_hash='h' * 64,
+        )
+
+    def test_is_document_path(self):
+        self.assertTrue(is_document_path('/about'))
+        self.assertFalse(is_document_path('/style.css'))
+        self.assertFalse(is_document_path('/wp-content/uploads/a.png'))
+        self.assertFalse(is_document_path(''))
+
+    def test_daily_pv_uses_jst_dates(self):
+        self.make_log(datetime(2026, 12, 3, 15, 30, tzinfo=dt_tz.utc))
+        rows = daily_pv(AccessLog.objects.all())
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(str(rows[0]['day']), '2026-12-04')
+        self.assertEqual(rows[0]['count'], 1)
+
+    def test_hourly_distribution_uses_jst_hours(self):
+        self.make_log(datetime(2026, 12, 3, 15, 30, tzinfo=dt_tz.utc))
+        rows = hourly_distribution(AccessLog.objects.all())
+        self.assertEqual(rows[0]['hour'], 0)
+
+    def test_assets_are_excluded_from_pv(self):
+        t = datetime(2026, 12, 3, 1, 0, tzinfo=dt_tz.utc)
+        self.make_log(t, '/')
+        self.make_log(t, '/app.js')
+        rows = daily_pv(AccessLog.objects.all())
+        self.assertEqual(rows[0]['count'], 1)
+
+class RankingTests(TestCase):
+    def make_log(self, path='/', referer=''):
+        batch = ImportBatch.objects.create(source='manual', state='success')
+        return AccessLog.objects.create(
+            batch=batch, ip_address='203.0.113.10',
+            accessed_at=dj_tz.now(), method='GET', path=path,
+            path_normalized=path, protocol='HTTP/1.1', http_status=200,
+            size=1, referer=referer, raw_line='x', line_hash='h' * 64,
+        )
+
+    def test_resolve_period_default_is_7_days(self):
+        start, end = resolve_period({})
+        self.assertEqual((end - start).days, 7)
+        self.assertEqual(end - timedelta(days=1), date.today())
+
+    def test_resolve_period_custom(self):
+        start, end = resolve_period(
+            {'period': 'custom', 'start': '2026-12-01', 'end': '2026-12-02'}
+        )
+        self.assertEqual(start, date(2026, 12, 1))
+        self.assertEqual(end, date(2026, 12, 3))
+
+    def test_path_ranking_orders_by_count(self):
+        self.make_log('/a')
+        self.make_log('/a')
+        self.make_log('/b')
+        rows = path_ranking(AccessLog.objects.all())
+        self.assertEqual(rows[0]['path_normalized'], '/a')
+        self.assertEqual(rows[0]['count'], 2)
+
+    def test_referrer_ranking_groups_by_host_and_marks_internal(self):
+        self.make_log('/', 'https://google.com/search?q=1')
+        self.make_log('/', 'https://google.com/search?q=2')
+        self.make_log('/', 'http://example.com/about')
+        rows = referrer_ranking(AccessLog.objects.all(), 'example.com')
+        self.assertEqual(rows[0]['host'], 'google.com')
+        self.assertEqual(rows[0]['count'], 2)
+        self.assertFalse(rows[0]['internal'])
+        internal = [r for r in rows if r['host'] == 'example.com'][0]
+        self.assertTrue(internal['internal'])
+
+class ScreenTests(TestCase):
+    def make_log(self, ip='203.0.113.10', path='/', status=200, when=None):
+        batch = ImportBatch.objects.create(source='manual', state='success')
+        return AccessLog.objects.create(
+            batch=batch, ip_address=ip, accessed_at=when or dj_tz.now(),
+            method='GET', path=path, path_normalized=path, protocol='HTTP/1.1',
+            http_status=status, size=1, raw_line='x', line_hash='h' * 64,
+        )
+
+    def test_log_search_filters_by_status(self):
+        self.make_log(status=200)
+        self.make_log(status=404)
+        response = self.client.get('/logs/', {'status': '404'})
+        self.assertEqual(response.context['total'], 1)
+
+    def test_log_search_filters_by_path(self):
+        self.make_log(path='/wp-login.php')
+        self.make_log(path='/about')
+        response = self.client.get('/logs/', {'path': 'wp-login'})
+        self.assertEqual(response.context['total'], 1)
+
+    def test_log_search_pagination(self):
+        for _ in range(51):
+            self.make_log()
+        response = self.client.get('/logs/', {'page': '2'})
+        self.assertEqual(len(response.context['page_obj']), 1)
+
+    def test_analysis_excludes_own_ip_by_default(self):
+        OwnIP.objects.create(ip_address='203.0.113.10')
+        self.make_log()
+        response = self.client.get('/analysis/')
+        self.assertEqual(response.context['total_in_period'], 0)
+        response = self.client.get('/analysis/', {'include_own': '1'})
+        self.assertEqual(response.context['total_in_period'], 1)
+
+    def test_dashboard_shows_freshness(self):
+        self.make_log()
+        response = self.client.get('/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context['total_logs'], 1)

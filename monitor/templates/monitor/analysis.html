@@ -1,0 +1,57 @@
+{% extends 'monitor/base.html' %}
+{% block content %}
+<h1>アクセス分析</h1>
+
+<form method="get">
+  <label>期間
+    <select name="period">
+      <option value="today" {% if period == 'today' %}selected{% endif %}>今日</option>
+      <option value="7d" {% if period == '7d' %}selected{% endif %}>直近7日</option>
+      <option value="30d" {% if period == '30d' %}selected{% endif %}>直近30日</option>
+      <option value="custom" {% if period == 'custom' %}selected{% endif %}>任意</option>
+    </select>
+  </label>
+  <label>開始 <input type="date" name="start"></label>
+  <label>終了 <input type="date" name="end"></label>
+  <label><input type="checkbox" name="include_own" value="1" {% if include_own %}checked{% endif %}> 自分のIPを含める</label>
+  <button type="submit">表示</button>
+</form>
+
+<p>{{ start_date }} 〜 {{ end_date }} ／ 全リクエスト {{ total_in_period }} 件（自分のIP{% if include_own %}を含む{% else %}を除く{% endif %}）</p>
+
+<h2>日別PV</h2>
+{{ daily_svg|safe }}
+
+<h2>時間帯別（JST）</h2>
+{{ hourly_svg|safe }}
+
+<h2>パス別ランキング</h2>
+<table>
+  {% for row in path_ranking %}
+  <tr>
+    <td>{{ row.path_normalized }}</td>
+    <td>{{ row.count }}</td>
+  </tr>
+  {% endfor %}
+</table>
+
+<h2>参照元ランキング（ホスト別）</h2>
+<table>
+  {% for row in referrer_ranking %}
+  <tr>
+    <td>{{ row.host }}{% if row.internal %}（自サイト）{% endif %}</td>
+    <td>{{ row.count }}</td>
+  </tr>
+  {% endfor %}
+</table>
+
+<h2>ステータス別</h2>
+<table>
+  {% for row in status_distribution %}
+  <tr>
+    <td>{{ row.http_status }}</td>
+    <td>{{ row.count }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% endblock %}
