@@ -82,4 +82,13 @@ def import_lines(lines, source):
         batch.failure_reason = str(exc)
         batch.finished_at = timezone.now()
         batch.save()
+    if batch.state == ImportBatch.State.SUCCESS:
+        try:
+            from .detection import run_detection_for_batch
+
+            run_detection_for_batch(batch)
+        except Exception:
+            import logging
+
+            logging.getLogger(__name__).exception('検知の実行に失敗しました')
     return batch

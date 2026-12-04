@@ -1,0 +1,55 @@
+{% extends 'monitor/base.html' %}
+{% block content %}
+<h1>検知詳細</h1>
+
+<dl>
+  <dt>ルール</dt>
+  <dd>{{ event.get_rule_display }}</dd>
+  <dt>IP</dt>
+  <dd><a href="{% url 'ip_detail' event.ip_address %}">{{ event.ip_address }}</a></dd>
+  <dt>深刻度</dt>
+  <dd>{{ event.get_severity_display }}</dd>
+  <dt>件数</dt>
+  <dd>{{ event.count }}</dd>
+  <dt>対象の1時間枠</dt>
+  <dd>{{ event.bucket_start }}</dd>
+  <dt>初回</dt>
+  <dd>{{ event.first_seen_at }}</dd>
+  <dt>最終</dt>
+  <dd>{{ event.last_seen_at }}</dd>
+</dl>
+
+<h2>対処記録</h2>
+<form method="post">
+  {% csrf_token %}
+  <label>対応状態
+    <select name="handling_status">
+      {% for value, label in status_choices %}
+      <option value="{{ value }}" {% if event.handling_status == value %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>対処メモ
+    <textarea name="handling_note" rows="3" cols="60">{{ event.handling_note }}</textarea>
+  </label>
+  <button type="submit">保存</button>
+</form>
+
+<h2>根拠ログ（最大50件）</h2>
+<table>
+  <tr>
+    <th>日時</th>
+    <th>メソッド</th>
+    <th>パス</th>
+    <th>ステータス</th>
+  </tr>
+  {% for log in evidence_logs %}
+  <tr>
+    <td>{{ log.accessed_at }}</td>
+    <td>{{ log.method }}</td>
+    <td>{{ log.path_normalized }}</td>
+    <td>{{ log.http_status }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% endblock %}

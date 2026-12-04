@@ -13,11 +13,12 @@ from django.test import SimpleTestCase
 from .logparser import ParsedLine, SkippedLine, parse_line
 from django.test import TestCase, TransactionTestCase
 from .importer import import_lines
-from .models import AccessLog, ImportBatch, SkippedLogLine, OwnIP
+from .models import AccessLog, ImportBatch, SkippedLogLine, OwnIP, DetectionEvent, Setting
 from datetime import datetime, timezone as dt_tz
 from .stats import daily_pv, hourly_distribution, is_document_path
 from datetime import date
 from .stats import path_ranking, referrer_ranking, resolve_period
+from .detection import run_detection_for_ips
 
 LINE_A = '203.0.113.10 - - [03/Dec/2026:01:02:03 +0000] "GET / HTTP/1.1" 200 100 "-" "Mozilla/5.0"'
 LINE_B = '203.0.113.11 - - [03/Dec/2026:01:03:03 +0000] "GET /about HTTP/1.1" 200 200 "-" "Mozilla/5.0"'
@@ -358,3 +359,124 @@ class IpScreenTests(TestCase):
         self.assertTrue(OwnIP.objects.filter(ip_address='203.0.113.10').exists())
         self.client.post('/ips/203.0.113.10/', {'action': 'unregister_own'})
         self.assertFalse(OwnIP.objects.filter(ip_address='203.0.113.10').exists())
+
+class DetectionTests(TestCase):
+    BASE = datetime(2026, 12, 3, 1, 0, tzinfo=dt_tz.utc)
+
+    def make_log(self, ip='198.51.100.7', path='/', status=200, when=None, minutes=0):
+        batch = ImportBatch.objects.create(source='manual', state='success')
+        return AccessLog.objects.create(
+            batch=batch, ip_address=ip,
+            accessed_at=(when or self.BASE) + timedelta(minutes=minutes),
+            method='GET', path=path, path_normalized=path, protocol='HTTP/1.1',
+            http_status=status, size=1, raw_line='x', line_hash='h' * 64,
+        )
+
+    def test_rule_a_single_hit(self):
+        self.make_log(path='/.env', status=403)
+        run_detection_for_ips(['198.51.100.7'])
+        event = DetectionEvent.objects.get(rule='A')
+        self.assertEqual(event.count, 1)
+        self.assertEqual(event.severity, 'medium')
+
+    def test_rule_a_200_is_high(self):
+        self.make_log(path='/xmlrpc.php', status=200)
+        run_detection_for_ips(['198.51.100.7'])
+        self.assertEqual(DetectionEvent.objects.get(rule='A').severity, 'high')
+
+    def test_rule_a_own_ip_excluded(self):
+        OwnIP.objects.create(ip_address='198.51.100.7')
+        self.make_log(path='/.env', status=403)
+        run_detection_for_ips(['198.51.100.7'])
+        self.assertEqual(DetectionEvent.objects.count(), 0)
+
+    def test_rule_b_threshold(self):
+        for i in range(4):
+            self.make_log(path='/wp-login.php', status=200, minutes=i)
+        run_detection_for_ips(['198.51.100.7'])
+        self.assertEqual(DetectionEvent.objects.filter(rule='B').count(), 0)
+        self.make_log(path='/wp-login.php', status=200, minutes=5)
+        run_detection_for_ips(['198.51.100.7'])
+        self.assertEqual(DetectionEvent.objects.filter(rule='B').count(), 1)
+
+    def test_rule_c_counts_documents_only(self):
+        for i in range(100):
+            self.make_log(path='/style.css', status=200, minutes=i % 50)
+        run_detection_for_ips(['198.51.100.7'])
+        self.assertEqual(DetectionEvent.objects.filter(rule='C').count(), 0)
+        for i in range(100):
+            self.make_log(path='/page', status=200, minutes=i % 50)
+        run_detection_for_ips(['198.51.100.7'])
+        self.assertEqual(DetectionEvent.objects.filter(rule='C').count(), 1)
+
+    def test_rule_d_needs_distinct_paths(self):
+        for i in range(20):
+            self.make_log(path='/same', status=404, minutes=i % 10)
+        run_detection_for_ips(['198.51.100.7'])
+        self.assertEqual(DetectionEvent.objects.filter(rule='D').count(), 0)
+        for i in range(20):
+            self.make_log(path=f'/p{i}', status=404, minutes=i % 10)
+        run_detection_for_ips(['198.51.100.7'])
+        event = DetectionEvent.objects.get(rule='D')
+        self.assertGreaterEqual(event.sub_metric, 10)
+
+    def test_bucket_aggregation_and_rerun_preserves_handling(self):
+        self.make_log(path='/.env', status=403, minutes=15)
+        self.make_log(path='/.env', status=403, minutes=45)
+        run_detection_for_ips(['198.51.100.7'])
+        event = DetectionEvent.objects.get(rule='A')
+        self.assertEqual(event.count, 2)
+        event.handling_status = 'handled'
+        event.handling_note = '確認済み'
+        event.save()
+        self.make_log(path='/.env', status=403, minutes=50)
+        run_detection_for_ips(['198.51.100.7'])
+        event.refresh_from_db()
+        self.assertEqual(event.count, 3)
+        self.assertEqual(event.handling_status, 'handled')
+        self.assertEqual(event.handling_note, '確認済み')
+
+class DetectionScreenTests(TestCase):
+    def make_event(self):
+        return DetectionEvent.objects.create(
+            rule='A', ip_address='198.51.100.7', severity='high',
+            bucket_start=dj_tz.now(), count=2,
+            first_seen_at=dj_tz.now(), last_seen_at=dj_tz.now(),
+        )
+
+    def test_detection_list_filter_by_rule(self):
+        self.make_event()
+        response = self.client.get('/detections/', {'rule': 'A'})
+        self.assertEqual(response.context['page_obj'].paginator.count, 1)
+        response = self.client.get('/detections/', {'rule': 'B'})
+        self.assertEqual(response.context['page_obj'].paginator.count, 0)
+
+    def test_detection_detail_saves_handling(self):
+        event = self.make_event()
+        self.client.post(
+            f'/detections/{event.id}/',
+            {'handling_status': 'confirmed', 'handling_note': '自分の確認済み'},
+        )
+        event.refresh_from_db()
+        self.assertEqual(event.handling_status, 'confirmed')
+        self.assertEqual(event.handling_note, '自分の確認済み')
+
+    def test_settings_updates_threshold(self):
+        self.client.post('/settings/', {
+            'rule_b_count': '7', 'rule_b_window_minutes': '10',
+            'rule_c_count': '100', 'rule_c_window_minutes': '60',
+            'rule_d_count': '20', 'rule_d_window_minutes': '10',
+            'rule_d_distinct_paths': '10', 'rule_e_count': '5',
+            'rule_e_window_minutes': '10',
+        })
+        self.assertEqual(Setting.load().rule_b_count, 7)
+
+    def test_settings_rejects_non_positive(self):
+        self.client.post('/settings/', {
+            'rule_b_count': '0', 'rule_b_window_minutes': '10',
+            'rule_c_count': '100', 'rule_c_window_minutes': '60',
+            'rule_d_count': '20', 'rule_d_window_minutes': '10',
+            'rule_d_distinct_paths': '10', 'rule_e_count': '5',
+            'rule_e_window_minutes': '10',
+        })
+        self.assertEqual(Setting.load().rule_b_count, 5)

@@ -27,6 +27,23 @@
 </dl>
 {{ week_svg|safe }}
 
+<h2>直近の検知</h2>
+<table>
+  {% for event in recent_detections %}
+  <tr>
+    <td><a href="{% url 'detection_detail' event.id %}">{{ event.get_rule_display }}</a></td>
+    <td>{{ event.ip_address }}</td>
+    <td>{{ event.get_severity_display }}</td>
+    <td>{{ event.count }}</td>
+    <td>{{ event.get_handling_status_display }}</td>
+  </tr>
+  {% empty %}
+  <tr>
+    <td>検知はありません</td>
+  </tr>
+  {% endfor %}
+</table>
+
 {% if latest_attempt and latest_attempt.state == 'failed' %}
 <p>直近の試行は失敗しました: {{ latest_attempt.failure_reason }}（データは {{ range_to }} 時点のものです）</p>
 {% endif %}

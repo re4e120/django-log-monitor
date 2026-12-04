@@ -1,8 +1,9 @@
 import ipaddress
+from pathlib import Path
 from django.http import Http404
 from django.contrib import messages
-from django.db.models import Count, Max, Min, Q
-from django.shortcuts import redirect, render
+from django.db.models import Count, Max, Min, Q, Case, Value, When
+from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 from .services import RefreshBusy, fetch_and_import
 from datetime import date, datetime, time, timedelta
@@ -49,7 +50,18 @@ def dashboard(request):
         cursor += timedelta(days=1)
     from .charts import bar_chart_svg
     from .models import DetectionEvent
+    recent_detections = (
+        DetectionEvent.objects.annotate(
+            severity_rank=Case(
+                When(severity='high', then=Value(0)),
+                When(severity='medium', then=Value(1)),
+                default=Value(2),
+            )
+        )
+        .order_by('severity_rank', '-last_seen_at')[:5]
+    )
     context = {
+        'recent_detections': recent_detections,
         'total_logs': AccessLog.objects.count(),
         'range_from': aggregate['range_from'],
         'range_to': aggregate['range_to'],
@@ -212,3 +224,65 @@ def ip_detail(request, ip):
         'recent_logs': qs.order_by('-accessed_at')[:50],
     }
     return render(request, 'monitor/ip_detail.html', context)
+
+def detection_list(request):
+    params = request.GET
+    qs = DetectionEvent.objects.order_by('-last_seen_at')
+    if params.get('rule'):
+        qs = qs.filter(rule=params['rule'])
+    if params.get('severity'):
+        qs = qs.filter(severity=params['severity'])
+    if params.get('handling_status'):
+        qs = qs.filter(handling_status=params['handling_status'])
+    paginator = Paginator(qs, 20)
+    page_obj = paginator.get_page(params.get('page'))
+    return render(
+        request, 'monitor/detections.html', {'page_obj': page_obj, 'values': params}
+    )
+
+
+def detection_detail(request, event_id):
+    event = get_object_or_404(DetectionEvent, pk=event_id)
+    if request.method == 'POST':
+        status = request.POST.get('handling_status')
+        if status in DetectionEvent.HandlingStatus.values:
+            event.handling_status = status
+        event.handling_note = request.POST.get('handling_note', '')
+        event.save()
+        messages.success(request, '対処記録を保存しました')
+        return redirect('detection_detail', event_id=event.id)
+    context = {
+        'event': event,
+        'evidence_logs': event.evidence_logs.order_by('-accessed_at')[:50],
+        'status_choices': DetectionEvent.HandlingStatus.choices,
+    }
+    return render(request, 'monitor/detection_detail.html', context)
+
+def settings_view(request):
+    setting = Setting.load()
+    if request.method == 'POST':
+        errors = []
+        for field in (
+            'rule_b_count', 'rule_b_window_minutes', 'rule_c_count',
+            'rule_c_window_minutes', 'rule_d_count', 'rule_d_window_minutes',
+            'rule_d_distinct_paths', 'rule_e_count', 'rule_e_window_minutes',
+        ):
+            raw = request.POST.get(field, '')
+            try:
+                value = int(raw)
+                if value <= 0:
+                    raise ValueError
+                setattr(setting, field, value)
+            except (TypeError, ValueError):
+                errors.append(f'{field} は正の整数で入力してください')
+        if errors:
+            for error in errors:
+                messages.error(request, error)
+        else:
+            setting.save()
+            messages.success(request, '設定を保存しました')
+            return redirect('settings_view')
+    own_ips = OwnIP.objects.order_by('ip_address')
+    return render(
+        request, 'monitor/settings.html', {'setting': setting, 'own_ips': own_ips}
+    )

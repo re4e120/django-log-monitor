@@ -1,0 +1,29 @@
+{% extends 'monitor/base.html' %}
+{% block content %}
+<h1>設定</h1>
+
+<form method="post">
+  {% csrf_token %}
+  <h2>検知の閾値</h2>
+  <label>ルールB 件数 <input type="number" name="rule_b_count" value="{{ setting.rule_b_count }}"></label>
+  <label>窓（分） <input type="number" name="rule_b_window_minutes" value="{{ setting.rule_b_window_minutes }}"></label><br>
+  <label>ルールC 件数 <input type="number" name="rule_c_count" value="{{ setting.rule_c_count }}"></label>
+  <label>窓（分） <input type="number" name="rule_c_window_minutes" value="{{ setting.rule_c_window_minutes }}"></label><br>
+  <label>ルールD 404件数 <input type="number" name="rule_d_count" value="{{ setting.rule_d_count }}"></label>
+  <label>窓（分） <input type="number" name="rule_d_window_minutes" value="{{ setting.rule_d_window_minutes }}"></label>
+  <label>異なるパス数 <input type="number" name="rule_d_distinct_paths"
+      value="{{ setting.rule_d_distinct_paths }}"></label><br>
+  <label>ルールE 失敗件数 <input type="number" name="rule_e_count" value="{{ setting.rule_e_count }}"></label>
+  <label>窓（分） <input type="number" name="rule_e_window_minutes" value="{{ setting.rule_e_window_minutes }}"></label><br>
+  <button type="submit">保存</button>
+</form>
+
+<h2>自分のIP</h2>
+<ul>
+  {% for own in own_ips %}
+  <li>{{ own.ip_address }} {{ own.note }}</li>
+  {% empty %}
+  <li>登録はありません</li>
+  {% endfor %}
+</ul>
+{% endblock %}

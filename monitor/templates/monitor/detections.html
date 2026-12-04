@@ -1,0 +1,68 @@
+{% extends 'monitor/base.html' %}
+{% block content %}
+<h1>検知一覧</h1>
+
+<form method="get">
+  <label>ルール
+    <select name="rule">
+      <option value="">すべて</option>
+      <option value="A" {% if values.rule == 'A' %}selected{% endif %}>A 怪しいパス走査</option>
+      <option value="B" {% if values.rule == 'B' %}selected{% endif %}>B ログインパス試行</option>
+      <option value="C" {% if values.rule == 'C' %}selected{% endif %}>C 特定IP集中</option>
+      <option value="D" {% if values.rule == 'D' %}selected{% endif %}>D 404集中</option>
+    </select>
+  </label>
+  <label>深刻度
+    <select name="severity">
+      <option value="">すべて</option>
+      <option value="high" {% if values.severity == 'high' %}selected{% endif %}>高</option>
+      <option value="medium" {% if values.severity == 'medium' %}selected{% endif %}>中</option>
+      <option value="low" {% if values.severity == 'low' %}selected{% endif %}>低</option>
+    </select>
+  </label>
+  <label>対応状態
+    <select name="handling_status">
+      <option value="">すべて</option>
+      <option value="untreated" {% if values.handling_status == 'untreated' %}selected{% endif %}>未対応</option>
+      <option value="confirmed" {% if values.handling_status == 'confirmed' %}selected{% endif %}>確認済み</option>
+      <option value="handled" {% if values.handling_status == 'handled' %}selected{% endif %}>対処済み</option>
+    </select>
+  </label>
+  <button type="submit">絞り込み</button>
+</form>
+
+<table>
+  <tr>
+    <th>ルール</th>
+    <th>IP</th>
+    <th>深刻度</th>
+    <th>件数</th>
+    <th>最終検知</th>
+    <th>対応状態</th>
+  </tr>
+  {% for event in page_obj %}
+  <tr>
+    <td><a href="{% url 'detection_detail' event.id %}">{{ event.get_rule_display }}</a></td>
+    <td><a href="{% url 'ip_detail' event.ip_address %}">{{ event.ip_address }}</a></td>
+    <td>{{ event.get_severity_display }}</td>
+    <td>{{ event.count }}</td>
+    <td>{{ event.last_seen_at }}</td>
+    <td>{{ event.get_handling_status_display }}</td>
+  </tr>
+  {% empty %}
+  <tr>
+    <td>検知はありません</td>
+  </tr>
+  {% endfor %}
+</table>
+
+<p>
+  {% if page_obj.has_previous %}
+  <a href="?page={{ page_obj.previous_page_number }}">前へ</a>
+  {% endif %}
+  {{ page_obj.number }} / {{ page_obj.paginator.num_pages }}
+  {% if page_obj.has_next %}
+  <a href="?page={{ page_obj.next_page_number }}">次へ</a>
+  {% endif %}
+</p>
+{% endblock %}

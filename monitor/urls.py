@@ -9,4 +9,7 @@ urlpatterns = [
     path('logs/', views.log_search, name='log_search'),
     path('ips/', views.ip_list, name='ip_list'),
     path('ips/<str:ip>/', views.ip_detail, name='ip_detail'),
+    path('detections/', views.detection_list, name='detection_list'),
+    path('detections/<int:event_id>/', views.detection_detail, name='detection_detail'),
+    path('settings/', views.settings_view, name='settings_view'),
 ]
