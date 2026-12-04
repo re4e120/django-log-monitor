@@ -1,9 +1,14 @@
 from datetime import datetime, timezone
-
 from django.test import SimpleTestCase
-
 from .logparser import ParsedLine, SkippedLine, parse_line
+from django.test import TestCase
+from .importer import import_lines
+from .models import AccessLog, ImportBatch, SkippedLogLine
 
+LINE_A = '203.0.113.10 - - [03/Dec/2026:01:02:03 +0000] "GET / HTTP/1.1" 200 100 "-" "Mozilla/5.0"'
+LINE_B = '203.0.113.11 - - [03/Dec/2026:01:03:03 +0000] "GET /about HTTP/1.1" 200 200 "-" "Mozilla/5.0"'
+SYSTEM_LINE = 'AH00558: apache2: Could not reliably determine the server FQDN'
+BROKEN_LINE = '203.0.113.10 - - [03/Dec/2026:01:02:03 +0000] "GET / HTTP/1.1" - 0 "-" "-"'
 NORMAL = '203.0.113.10 - - [03/Dec/2026:01:02:03 +0000] "GET /wp-login.php?x=1 HTTP/1.1" 200 1234 "-" "Mozilla/5.0"'
 
 
@@ -67,3 +72,48 @@ class ParseLineTests(SimpleTestCase):
     def test_blank_line_returns_none(self):
         self.assertIsNone(parse_line(''))
         self.assertIsNone(parse_line('   '))
+
+class ImportLinesTests(TestCase):
+    def test_basic_import_and_equation(self):
+        batch = import_lines([LINE_A, LINE_B, SYSTEM_LINE], 'manual')
+        self.assertEqual(batch.state, ImportBatch.State.SUCCESS)
+        self.assertEqual(batch.total_lines, 3)
+        self.assertEqual(batch.new_count, 2)
+        self.assertEqual(batch.skipped_count, 1)
+        self.assertEqual(
+            batch.new_count + batch.duplicate_count + batch.skipped_count,
+            batch.total_lines,
+        )
+        self.assertEqual(AccessLog.objects.count(), 2)
+
+    def test_reimport_counts_duplicates(self):
+        import_lines([LINE_A, LINE_B], 'manual')
+        batch = import_lines([LINE_A, LINE_B], 'manual')
+        self.assertEqual(batch.new_count, 0)
+        self.assertEqual(batch.duplicate_count, 2)
+        self.assertEqual(AccessLog.objects.count(), 2)
+
+    def test_identical_lines_are_kept_by_count(self):
+        batch = import_lines([LINE_A, LINE_A], 'manual')
+        self.assertEqual(batch.new_count, 2)
+        self.assertEqual(AccessLog.objects.count(), 2)
+        batch2 = import_lines([LINE_A], 'manual')
+        self.assertEqual(batch2.duplicate_count, 1)
+        self.assertEqual(AccessLog.objects.count(), 2)
+
+    def test_no_access_lines_fails_batch(self):
+        batch = import_lines([SYSTEM_LINE], 'manual')
+        self.assertEqual(batch.state, ImportBatch.State.FAILED)
+        self.assertTrue(batch.failure_reason)
+        self.assertEqual(AccessLog.objects.count(), 0)
+        self.assertEqual(ImportBatch.objects.count(), 1)
+
+    def test_empty_input_succeeds(self):
+        batch = import_lines([], 'manual')
+        self.assertEqual(batch.state, ImportBatch.State.SUCCESS)
+        self.assertEqual(batch.total_lines, 0)
+
+    def test_skipped_categories_are_stored(self):
+        import_lines([LINE_A, SYSTEM_LINE, BROKEN_LINE], 'manual')
+        categories = sorted(SkippedLogLine.objects.values_list('category', flat=True))
+        self.assertEqual(categories, ['broken', 'system'])
