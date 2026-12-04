@@ -1,0 +1,37 @@
+{% extends 'monitor/base.html' %}
+{% block content %}
+<h1>IP一覧</h1>
+
+<table>
+  <tr>
+    <th>IP</th>
+    <th>件数</th>
+    <th>最初</th>
+    <th>最後</th>
+    <th>404</th>
+    <th>検知</th>
+    <th></th>
+  </tr>
+  {% for row in page_obj %}
+  <tr>
+    <td><a href="{% url 'ip_detail' row.ip_address %}">{{ row.ip_address }}</a></td>
+    <td>{{ row.total }}</td>
+    <td>{{ row.first_seen }}</td>
+    <td>{{ row.last_seen }}</td>
+    <td>{{ row.not_found }}</td>
+    <td>{{ row.detections }}</td>
+    <td>{% if row.is_own %}自分のIP{% endif %}</td>
+  </tr>
+  {% endfor %}
+</table>
+
+<p>
+  {% if page_obj.has_previous %}
+  <a href="?page={{ page_obj.previous_page_number }}">前へ</a>
+  {% endif %}
+  {{ page_obj.number }} / {{ page_obj.paginator.num_pages }}
+  {% if page_obj.has_next %}
+  <a href="?page={{ page_obj.next_page_number }}">次へ</a>
+  {% endif %}
+</p>
+{% endblock %}

@@ -1,11 +1,13 @@
+import ipaddress
+from django.http import Http404
 from django.contrib import messages
-from django.db.models import Max, Min
+from django.db.models import Count, Max, Min, Q
 from django.shortcuts import redirect, render
 from django.views.decorators.http import require_POST
 from .services import RefreshBusy, fetch_and_import
 from datetime import date, datetime, time, timedelta
 from .charts import bar_chart_svg
-from .models import AccessLog, ImportBatch, OwnIP, Setting
+from .models import AccessLog, DetectionEvent, ImportBatch, OwnIP, Setting
 from django.core.paginator import Paginator
 from .stats import (
     JST,
@@ -151,3 +153,62 @@ def log_search(request):
         'values': params,
     }
     return render(request, 'monitor/logs.html', context)
+
+def ip_list(request):
+    own_ips = set(OwnIP.objects.values_list('ip_address', flat=True))
+    qs = (
+        AccessLog.objects.values('ip_address')
+        .annotate(
+            total=Count('id'),
+            first_seen=Min('accessed_at'),
+            last_seen=Max('accessed_at'),
+            not_found=Count('id', filter=Q(http_status=404)),
+        )
+        .order_by('-total')
+    )
+    paginator = Paginator(qs, 20)
+    page_obj = paginator.get_page(request.GET.get('page'))
+    for row in page_obj:
+        row['is_own'] = row['ip_address'] in own_ips
+        row['detections'] = DetectionEvent.objects.filter(
+            ip_address=row['ip_address']
+        ).count()
+    return render(request, 'monitor/ips.html', {'page_obj': page_obj})
+
+def ip_detail(request, ip):
+    try:
+        ipaddress.ip_address(ip)
+    except ValueError:
+        raise Http404('IPアドレスの形式が正しくありません')
+    qs = AccessLog.objects.filter(ip_address=ip)
+    if not qs.exists():
+        raise Http404('このIPのログはありません')
+    is_own = OwnIP.objects.filter(ip_address=ip).exists()
+    if request.method == 'POST':
+        action = request.POST.get('action')
+        if action == 'register_own':
+            OwnIP.objects.get_or_create(ip_address=ip)
+            messages.success(request, f'{ip} を自分のIPとして登録しました')
+        elif action == 'unregister_own':
+            OwnIP.objects.filter(ip_address=ip).delete()
+            messages.success(request, f'{ip} の登録を外しました')
+        return redirect('ip_detail', ip=ip)
+    aggregate = qs.aggregate(
+        total=Count('id'), first_seen=Min('accessed_at'), last_seen=Max('accessed_at')
+    )
+    context = {
+        'ip': ip,
+        'is_own': is_own,
+        'total': aggregate['total'],
+        'first_seen': aggregate['first_seen'],
+        'last_seen': aggregate['last_seen'],
+        'status_distribution': status_distribution(qs),
+        'top_paths': (
+            qs.values('path_normalized')
+            .annotate(count=Count('id'))
+            .order_by('-count', 'path_normalized')[:10]
+        ),
+        'detections': DetectionEvent.objects.filter(ip_address=ip).order_by('-last_seen_at'),
+        'recent_logs': qs.order_by('-accessed_at')[:50],
+    }
+    return render(request, 'monitor/ip_detail.html', context)

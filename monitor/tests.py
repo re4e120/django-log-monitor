@@ -326,3 +326,35 @@ class ScreenTests(TestCase):
         response = self.client.get('/')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context['total_logs'], 1)
+
+class IpScreenTests(TestCase):
+    def make_log(self, ip='203.0.113.10', status=200):
+        batch = ImportBatch.objects.create(source='manual', state='success')
+        return AccessLog.objects.create(
+            batch=batch, ip_address=ip, accessed_at=dj_tz.now(),
+            method='GET', path='/', path_normalized='/', protocol='HTTP/1.1',
+            http_status=status, size=1, raw_line='x', line_hash='h' * 64,
+        )
+
+    def test_ip_list_aggregates(self):
+        self.make_log()
+        self.make_log()
+        self.make_log(ip='203.0.113.11')
+        response = self.client.get('/ips/')
+        rows = {row['ip_address']: row for row in response.context['page_obj']}
+        self.assertEqual(rows['203.0.113.10']['total'], 2)
+
+    def test_ip_detail_unknown_ip_is_404(self):
+        response = self.client.get('/ips/203.0.113.99/')
+        self.assertEqual(response.status_code, 404)
+
+    def test_ip_detail_invalid_ip_is_404(self):
+        response = self.client.get('/ips/not-an-ip/')
+        self.assertEqual(response.status_code, 404)
+
+    def test_register_and_unregister_own_ip(self):
+        self.make_log()
+        self.client.post('/ips/203.0.113.10/', {'action': 'register_own'})
+        self.assertTrue(OwnIP.objects.filter(ip_address='203.0.113.10').exists())
+        self.client.post('/ips/203.0.113.10/', {'action': 'unregister_own'})
+        self.assertFalse(OwnIP.objects.filter(ip_address='203.0.113.10').exists())

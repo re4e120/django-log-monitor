@@ -1,0 +1,84 @@
+{% extends 'monitor/base.html' %}
+{% block content %}
+<h1>{{ ip }}</h1>
+
+{% if is_own %}
+<p>自分のIPとして登録済みです</p>
+<form method="post">
+  {% csrf_token %}
+  <input type="hidden" name="action" value="unregister_own">
+  <button type="submit">登録を外す</button>
+</form>
+{% else %}
+<form method="post">
+  {% csrf_token %}
+  <input type="hidden" name="action" value="register_own">
+  <button type="submit">自分のIPとして登録</button>
+</form>
+{% endif %}
+
+<dl>
+  <dt>総件数</dt>
+  <dd>{{ total }}</dd>
+  <dt>最初</dt>
+  <dd>{{ first_seen }}</dd>
+  <dt>最後</dt>
+  <dd>{{ last_seen }}</dd>
+</dl>
+
+<p><a href="{% url 'log_search' %}?ip={{ ip }}">このIPのログを検索する</a></p>
+
+<h2>ステータス別</h2>
+<table>
+  {% for row in status_distribution %}
+  <tr>
+    <td>{{ row.http_status }}</td>
+    <td>{{ row.count }}</td>
+  </tr>
+  {% endfor %}
+</table>
+
+<h2>パス上位</h2>
+<table>
+  {% for row in top_paths %}
+  <tr>
+    <td>{{ row.path_normalized }}</td>
+    <td>{{ row.count }}</td>
+  </tr>
+  {% endfor %}
+</table>
+
+<h2>このIPの検知</h2>
+<table>
+  {% for event in detections %}
+  <tr>
+    <td>{{ event.get_rule_display }}</td>
+    <td>{{ event.get_severity_display }}</td>
+    <td>{{ event.count }}</td>
+    <td>{{ event.get_handling_status_display }}</td>
+  </tr>
+  {% empty %}
+  <tr>
+    <td>検知はありません</td>
+  </tr>
+  {% endfor %}
+</table>
+
+<h2>直近のログ（最大50件）</h2>
+<table>
+  <tr>
+    <th>日時</th>
+    <th>メソッド</th>
+    <th>パス</th>
+    <th>ステータス</th>
+  </tr>
+  {% for log in recent_logs %}
+  <tr>
+    <td>{{ log.accessed_at }}</td>
+    <td>{{ log.method }}</td>
+    <td>{{ log.path_normalized }}</td>
+    <td>{{ log.http_status }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% endblock %}
