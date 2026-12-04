@@ -8,7 +8,10 @@
 
 <body>
   <nav>
-    <a href="{% url 'dashboard' %}">ダッシュボード</a> | <a href="{% url 'analysis' %}">アクセス分析</a> | <a href="{% url 'log_search' %}">ログ検索</a> | IP一覧 | 検知一覧 | ログイン履歴 | 設定
+    <a href="{% url 'dashboard' %}">ダッシュボード</a> | <a href="{% url 'analysis' %}">アクセス分析</a> | <a
+      href="{% url 'log_search' %}">ログ検索</a> | <a href="{% url 'ip_list' %}">IP一覧</a> | <a
+      href="{% url 'detection_list' %}">検知一覧</a> | <a href="{% url 'login_history_list' %}">ログイン履歴</a> | <a
+      href="{% url 'settings_view' %}">設定</a>
     <form method="post" action="{% url 'logout' %}" style="display:inline">
       {% csrf_token %}
       <button type="submit">ログアウト</button>
