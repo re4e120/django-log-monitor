@@ -12,3 +12,4 @@ class MonitorConfig(AppConfig):
 
     def ready(self):
         connection_created.connect(_enable_wal)
+        from . import signals  # noqa: F401

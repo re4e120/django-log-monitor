@@ -13,12 +13,14 @@ from django.test import SimpleTestCase
 from .logparser import ParsedLine, SkippedLine, parse_line
 from django.test import TestCase, TransactionTestCase
 from .importer import import_lines
-from .models import AccessLog, ImportBatch, SkippedLogLine, OwnIP, DetectionEvent, Setting
+from .models import AccessLog, ImportBatch, SkippedLogLine, OwnIP, DetectionEvent, Setting, LoginHistory
 from datetime import datetime, timezone as dt_tz
 from .stats import daily_pv, hourly_distribution, is_document_path
 from datetime import date
 from .stats import path_ranking, referrer_ranking, resolve_period
 from .detection import run_detection_for_ips
+from django.contrib.auth import get_user_model
+
 
 LINE_A = '203.0.113.10 - - [03/Dec/2026:01:02:03 +0000] "GET / HTTP/1.1" 200 100 "-" "Mozilla/5.0"'
 LINE_B = '203.0.113.11 - - [03/Dec/2026:01:03:03 +0000] "GET /about HTTP/1.1" 200 200 "-" "Mozilla/5.0"'
@@ -328,6 +330,12 @@ class ScreenTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context['total_logs'], 1)
 
+    def setUp(self):
+        viewer = get_user_model().objects.create_user(
+            username='viewer', password='viewer-pass'
+        )
+        self.client.force_login(viewer)
+
 class IpScreenTests(TestCase):
     def make_log(self, ip='203.0.113.10', status=200):
         batch = ImportBatch.objects.create(source='manual', state='success')
@@ -359,6 +367,12 @@ class IpScreenTests(TestCase):
         self.assertTrue(OwnIP.objects.filter(ip_address='203.0.113.10').exists())
         self.client.post('/ips/203.0.113.10/', {'action': 'unregister_own'})
         self.assertFalse(OwnIP.objects.filter(ip_address='203.0.113.10').exists())
+
+    def setUp(self):
+        viewer = get_user_model().objects.create_user(
+            username='viewer', password='viewer-pass'
+        )
+        self.client.force_login(viewer)
 
 class DetectionTests(TestCase):
     BASE = datetime(2026, 12, 3, 1, 0, tzinfo=dt_tz.utc)
@@ -480,3 +494,52 @@ class DetectionScreenTests(TestCase):
             'rule_e_window_minutes': '10',
         })
         self.assertEqual(Setting.load().rule_b_count, 5)
+
+    def setUp(self):
+        viewer = get_user_model().objects.create_user(
+            username='viewer', password='viewer-pass'
+        )
+        self.client.force_login(viewer)
+
+class AuthAndLoginHistoryTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username='tester', password='test-pass-123'
+        )
+
+    def test_anonymous_is_redirected_to_login(self):
+        response = self.client.get('/')
+        self.assertEqual(response.status_code, 302)
+        self.assertIn('/accounts/login/', response.url)
+
+    def test_successful_login_is_recorded(self):
+        self.client.post(
+            '/accounts/login/', {'username': 'tester', 'password': 'test-pass-123'}
+        )
+        self.assertTrue(
+            LoginHistory.objects.filter(
+                username_tried='tester', succeeded=True
+            ).exists()
+        )
+
+    def test_failed_login_is_recorded(self):
+        self.client.post(
+            '/accounts/login/', {'username': 'tester', 'password': 'wrong'}
+        )
+        self.assertTrue(
+            LoginHistory.objects.filter(
+                username_tried='tester', succeeded=False
+            ).exists()
+        )
+
+    def test_rule_e_warning_on_dashboard(self):
+        setting = Setting.load()
+        setting.rule_e_count = 2
+        setting.save()
+        for _ in range(2):
+            LoginHistory.objects.create(
+                username_tried='aaa', succeeded=False, ip_address='127.0.0.1'
+            )
+        self.client.force_login(self.user)
+        response = self.client.get('/')
+        self.assertTrue(response.context['login_warning'])

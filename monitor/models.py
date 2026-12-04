@@ -108,7 +108,7 @@ class LoginHistory(models.Model):
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='login_histories')
     username_tried = models.CharField(max_length=150)
     succeeded = models.BooleanField()
-    ip_address = models.GenericIPAddressField()
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
     user_agent = models.TextField(blank=True)
     occurred_at = models.DateTimeField(auto_now_add=True)
 

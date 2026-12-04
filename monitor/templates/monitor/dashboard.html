@@ -1,6 +1,11 @@
 {% extends 'monitor/base.html' %}
 {% block content %}
 <h1>ダッシュボード</h1>
+{% if login_warning %}
+<p><strong>警告：直近のログイン失敗が {{ recent_failures }} 件あります。</strong>
+  <a href="{% url 'login_history_list' %}">ログイン履歴を見る</a>
+</p>
+{% endif %}
 
 <form method="post" action="{% url 'refresh_logs' %}">
   {% csrf_token %}

@@ -3,12 +3,13 @@ from pathlib import Path
 from django.http import Http404
 from django.contrib import messages
 from django.db.models import Count, Max, Min, Q, Case, Value, When
+from django.utils import timezone as dj_tz
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 from .services import RefreshBusy, fetch_and_import
 from datetime import date, datetime, time, timedelta
 from .charts import bar_chart_svg
-from .models import AccessLog, DetectionEvent, ImportBatch, OwnIP, Setting
+from .models import AccessLog, DetectionEvent, ImportBatch, OwnIP, Setting, LoginHistory
 from django.core.paginator import Paginator
 from .stats import (
     JST,
@@ -60,7 +61,15 @@ def dashboard(request):
         )
         .order_by('severity_rank', '-last_seen_at')[:5]
     )
+    setting = Setting.load()
+    since = dj_tz.now() - timedelta(minutes=setting.rule_e_window_minutes)
+    recent_failures = LoginHistory.objects.filter(
+        succeeded=False, occurred_at__gte=since
+    ).count()
+    login_warning = recent_failures >= setting.rule_e_count
     context = {
+        'login_warning': login_warning,
+        'recent_failures': recent_failures,
         'recent_detections': recent_detections,
         'total_logs': AccessLog.objects.count(),
         'range_from': aggregate['range_from'],
@@ -285,4 +294,12 @@ def settings_view(request):
     own_ips = OwnIP.objects.order_by('ip_address')
     return render(
         request, 'monitor/settings.html', {'setting': setting, 'own_ips': own_ips}
+    )
+
+def login_history_list(request):
+    qs = LoginHistory.objects.order_by('-occurred_at')
+    paginator = Paginator(qs, 20)
+    page_obj = paginator.get_page(request.GET.get('page'))
+    return render(
+        request, 'monitor/login_history.html', {'page_obj': page_obj}
     )

@@ -1,0 +1,34 @@
+{% extends 'monitor/base.html' %}
+{% block content %}
+<h1>ログイン履歴</h1>
+<table>
+  <tr>
+    <th>日時</th>
+    <th>ユーザー名</th>
+    <th>結果</th>
+    <th>IP</th>
+  </tr>
+  {% for row in page_obj %}
+  <tr>
+    <td>{{ row.occurred_at }}</td>
+    <td>{{ row.username_tried }}</td>
+    <td>{% if row.succeeded %}成功{% else %}失敗{% endif %}</td>
+    <td>{{ row.ip_address }}</td>
+  </tr>
+  {% empty %}
+  <tr>
+    <td>履歴はありません</td>
+  </tr>
+  {% endfor %}
+</table>
+
+<p>
+  {% if page_obj.has_previous %}
+  <a href="?page={{ page_obj.previous_page_number }}">前へ</a>
+  {% endif %}
+  {{ page_obj.number }} / {{ page_obj.paginator.num_pages }}
+  {% if page_obj.has_next %}
+  <a href="?page={{ page_obj.next_page_number }}">次へ</a>
+  {% endif %}
+</p>
+{% endblock %}
